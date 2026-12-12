@@ -43,20 +43,24 @@ export function LinkCardAvatar({link, isSelected, isSelectMode = false, onSelect
             aria-checked={isSelected}
             aria-label={LINK_SELECTION_COPY.SELECT(link.shortUrl)}
             onClick={() => onSelectToggle(link)}
+            // While a circle shows: border-0, because the 0.5px border would shrink it to an odd 35px; overflow-visible,
+            // because the button's round clip would anti-alias the circle's outer edge a second time and fray it.
             className={cn(AVATAR_CLASS, "group/select cursor-pointer outline-none", FOCUS_RING_CLASS,
-                isSelected && "border-transparent bg-transparent")}
+                "group-hover:border-0 group-hover:overflow-visible focus-visible:border-0 focus-visible:overflow-visible",
+                (isSelected || isSelectMode) && "border-0 overflow-visible", isSelected && "bg-transparent")}
         >
             <span className={cn("flex size-full items-center justify-center group-hover:hidden group-focus-visible/select:hidden",
                 (isSelected || isSelectMode) && "hidden")}>
                 <LinkAvatarIcon link={link}/>
             </span>
             {isSelected ? (
-                <span className="check-ring-in flex size-full items-center justify-center rounded-full border-3 border-card-foreground text-card-foreground">
-                    <Check className="check-draw size-4.5" strokeWidth={3.5}/>
+                <span className="check-ring-in flex size-full items-center justify-center rounded-full border-2 border-card-foreground text-card-foreground">
+                    {/* Stroke is in the 24-unit viewBox: 8/3 draws 2px at size-4.5 (18px), matching the ring's border-2. */}
+                    <Check className="check-draw size-4.5" strokeWidth={8 / 3}/>
                 </span>
             ) : (
                 <span aria-hidden="true"
-                      className={cn("hidden size-full rounded-full border-3 border-muted-foreground group-hover:block group-focus-visible/select:block",
+                      className={cn("hidden size-full rounded-full border-2 border-muted-foreground group-hover:block group-focus-visible/select:block",
                           isSelectMode && "block")}/>
             )}
         </button>

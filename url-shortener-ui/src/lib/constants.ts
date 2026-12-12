@@ -452,6 +452,12 @@ export const LIST_LOAD_ERROR_CLASS = "rounded-xl border-[0.5px] border-border bg
 /** Link and tag lists and their skeletons share it, so the gap cannot drift between the two (DESIGN.md: `gap-3`). */
 export const CARD_LIST_CLASS = "grid grid-cols-1 gap-3";
 
+/**
+ * Title line of a link card and its skeleton. `leading-4.5` (18px), not `leading-tight` (17.5px): the card's other rows
+ * are whole pixels, so this keeps the card height whole and its centred avatar ring on the device pixel grid.
+ */
+export const LINK_CARD_TITLE_TEXT_CLASS = "text-sm leading-4.5 pt-0.5";
+
 export const ANALYTICS_COPY = {
     LOAD_FAILED: "Couldn't load analytics for this period.",
     REFRESH_FAILED: "Couldn't update analytics. The numbers below are from your previous selection.",

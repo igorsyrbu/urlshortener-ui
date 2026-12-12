@@ -35,6 +35,7 @@ import {getDomain} from "@/lib/url-utils";
 import {
     COPIED_ICON_ENTER_CLASS,
     FOCUS_RING_CLASS,
+    LINK_CARD_TITLE_TEXT_CLASS,
     LINK_PASSWORD_COPY,
     LINK_SUSPENDED_COPY,
     MORE_ACTIONS_BUTTON_CLASS,
@@ -188,7 +189,7 @@ export function LinkCard({
             <LinkCardAvatar link={link} isSelected={isSelected} isSelectMode={isSelectMode} onSelectToggle={onSelectToggle}/>
 
             <div className="flex-1 min-w-0 flex flex-col gap-1">
-                <h3 className="text-sm font-bold text-card-foreground leading-tight pt-0.5 truncate" title={link.title}>{link.title}</h3>
+                <h3 className={cn(LINK_CARD_TITLE_TEXT_CLASS, "font-bold text-card-foreground truncate")} title={link.title}>{link.title}</h3>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5 mt-0.5 min-w-0">
                     <div className="flex items-center gap-1 min-w-0 shrink">
                         <span className="text-[11px] font-bold text-foreground bg-muted px-1.5 py-0.5 rounded truncate" title={link.shortUrl}>

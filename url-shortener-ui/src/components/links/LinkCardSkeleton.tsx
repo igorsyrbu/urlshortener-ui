@@ -1,6 +1,6 @@
 "use client";
 
-import {CARD_LIST_CLASS} from "@/lib/constants";
+import {CARD_LIST_CLASS, LINK_CARD_TITLE_TEXT_CLASS} from "@/lib/constants";
 import {SKELETON_PULSE_CLASS} from "@/components/ui/skeleton";
 import {cn} from "@/lib/utils";
 
@@ -12,8 +12,8 @@ export function LinkCardSkeleton() {
       <div className="shrink-0 size-9 rounded-full bg-muted border-[0.5px] border-border" />
 
       <div className="flex-1 min-w-0 flex flex-col gap-1">
-        {/* Text-sized bars: a non-breaking space in the card's own text classes gives the same fractional line heights. */}
-        <div className="text-sm leading-tight pt-0.5">
+        {/* Text-sized bars: a non-breaking space in the card's own text classes gives the same line heights. */}
+        <div className={LINK_CARD_TITLE_TEXT_CLASS}>
           <div className="w-3/4 rounded bg-muted">{NON_BREAKING_SPACE}</div>
         </div>
 
