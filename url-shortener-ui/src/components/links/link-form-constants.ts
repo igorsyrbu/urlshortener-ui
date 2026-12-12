@@ -5,4 +5,6 @@ export const LINK_FORM_FIELD_IDS = {
     DESCRIPTION: "linkDescription",
     SHORT_LINK_KEY: "shortLinkKey",
     PASSWORD: "linkPassword",
+    EXPIRATION_DATE: "linkExpirationDate",
+    EXPIRATION_URL: "linkExpirationUrl",
 } as const;

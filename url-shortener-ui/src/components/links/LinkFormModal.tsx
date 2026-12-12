@@ -7,6 +7,7 @@ import {LinkFormFields} from "@/components/links/LinkFormFields";
 import type {LinkFormSubmit} from "@/components/links/create-link-types";
 import {ErrorWithRetry} from "@/components/layout/ErrorWithRetry";
 import {LINK_PASSWORD_COPY} from "@/lib/constants";
+import type {LinkExpiration} from "@/lib/types";
 
 interface LinkFormModalProps {
     open: boolean;
@@ -20,6 +21,7 @@ interface LinkFormModalProps {
     initialTagIds?: string[];
     initialKey?: string;
     initialPassword?: string | null;
+    initialExpiration?: LinkExpiration | null;
     onSubmit: LinkFormSubmit;
     enableUrlCleaner?: boolean;
     enableTitleSuggestion?: boolean;
@@ -53,6 +55,7 @@ export function LinkFormModal({
                                   initialTagIds,
                                   initialKey,
                                   initialPassword = null,
+                                  initialExpiration = null,
                                   onSubmit,
                                   enableUrlCleaner = false,
                                   enableTitleSuggestion = false,
@@ -64,9 +67,9 @@ export function LinkFormModal({
     const isDesktop = useIsDesktop();
     // New initial values remount the form, which resets every field, error and screen at once. The password is left
     // out: it arrives later than the rest and the form takes it in place, so nothing typed meanwhile is lost.
-    const formKey = JSON.stringify([initialLongUrl, initialTitle, initialDescription, initialKey, initialTagIds]);
-    const handleSubmit: LinkFormSubmit = async (longUrl, title, key, tagIds, password, description) => {
-        await onSubmit(longUrl, title, key, tagIds, password, description);
+    const formKey = JSON.stringify([initialLongUrl, initialTitle, initialDescription, initialKey, initialTagIds, initialExpiration]);
+    const handleSubmit: LinkFormSubmit = async (longUrl, title, key, tagIds, password, description, expiration) => {
+        await onSubmit(longUrl, title, key, tagIds, password, description, expiration);
         onOpenChange(false);
     };
     const formBody = hasLoadFailed ? (
@@ -81,6 +84,7 @@ export function LinkFormModal({
             initialTagIds={initialTagIds}
             initialKey={initialKey}
             initialPassword={initialPassword}
+            initialExpiration={initialExpiration}
             isPasswordLoading={isPasswordLoading}
             isSubmitBlocked={isLoading}
             onSubmit={handleSubmit}

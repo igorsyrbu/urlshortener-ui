@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import {beforeEach, describe, expect, it, vi} from "vitest";
 import {EditLinkModal} from "@/components/links/EditLinkModal";
 import type {ShortLinkDTO} from "@/lib/api-types";
-import {API_ENDPOINTS, LINK_PASSWORD_COPY, SHORT_KEY_TAKEN_MESSAGE, TRY_AGAIN_LABEL} from "@/lib/constants";
+import {API_ENDPOINTS, LINK_OPTION_COPY, LINK_PASSWORD_COPY, SHORT_KEY_TAKEN_MESSAGE, TRY_AGAIN_LABEL} from "@/lib/constants";
 import {HTTP_CONFLICT, HTTP_INTERNAL_SERVER_ERROR} from "@/lib/http-status";
 import type {LinkItem} from "@/lib/types";
 import {allTagsQueryOptions} from "@/lib/query/tag-queries";
@@ -24,6 +24,15 @@ vi.mock("@/lib/logger", () => ({logger: {error: vi.fn(), warn: vi.fn(), info: vi
 const PASSWORD = "secret-pass";
 const LIST_ITEM = createLinkItem({title: "My article", tagIds: ["tag-1"]});
 const PROTECTED_LIST_ITEM = createLinkItem({id: "link-protected", title: "Handbook", isPasswordProtected: true});
+const PROTECTED_CHIP_NAME = `${LINK_PASSWORD_COPY.FIELD_LABEL} ${LINK_PASSWORD_COPY.CHIP_ON}`;
+
+function getProtectedChip(): HTMLElement {
+    return screen.getByRole("button", {name: PROTECTED_CHIP_NAME});
+}
+
+function getUnprotectedChip(): HTMLElement {
+    return screen.getByRole("button", {name: LINK_PASSWORD_COPY.FIELD_LABEL});
+}
 
 interface RenderedModal {
     onOpenChange: ReturnType<typeof vi.fn<(open: boolean) => void>>;
@@ -94,28 +103,25 @@ describe("EditLinkModal", () => {
         await waitFor(() => expect(screen.getByRole("button", {name: "Save"})).toBeEnabled());
     });
 
-    it("holds the password box's place with a placeholder while the password of a protected link loads", async () => {
+    it("holds the password chip while the password of a protected link loads", async () => {
         const server = deferServer(createProtectedShortLink(PASSWORD, {id: PROTECTED_LIST_ITEM.id}));
         renderModal(PROTECTED_LIST_ITEM);
 
         expect(screen.getByRole("status")).toHaveTextContent(LINK_PASSWORD_COPY.LOADING);
-        expect(screen.getByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL})).toBeChecked();
-        expect(screen.getByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL})).toBeDisabled();
-        expect(screen.queryByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).not.toBeInTheDocument();
+        expect(getProtectedChip()).toBeDisabled();
         server.release();
 
-        expect(await screen.findByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).toHaveValue(PASSWORD);
+        await waitFor(() => expect(getProtectedChip()).toBeEnabled());
         expect(screen.queryByRole("status")).not.toBeInTheDocument();
-        expect(screen.getByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL})).toBeEnabled();
     });
 
-    it("shows no placeholder for a link the list says is not protected", () => {
+    it("shows no loading status for a link the list says is not protected", () => {
         deferServer(createShortLink({id: LIST_ITEM.id}));
 
         renderModal();
 
         expect(screen.queryByRole("status")).not.toBeInTheDocument();
-        expect(screen.getByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL})).not.toBeChecked();
+        expect(getUnprotectedChip()).toBeEnabled();
     });
 
     it("keeps what was typed while the password loads", async () => {
@@ -125,6 +131,8 @@ describe("EditLinkModal", () => {
 
         await user.type(screen.getByLabelText("Title"), " (edited)");
         server.release();
+        await waitFor(() => expect(getProtectedChip()).toBeEnabled());
+        await user.click(getProtectedChip());
 
         expect(await screen.findByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).toHaveValue(PASSWORD);
         expect(screen.getByLabelText("Title")).toHaveValue(`${PROTECTED_LIST_ITEM.title} (edited)`);
@@ -136,18 +144,19 @@ describe("EditLinkModal", () => {
 
         server.release();
 
-        await waitFor(() => expect(screen.getByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL})).not.toBeChecked());
+        expect(await screen.findByRole("button", {name: LINK_PASSWORD_COPY.FIELD_LABEL})).toBeEnabled();
         expect(screen.queryByRole("status")).not.toBeInTheDocument();
     });
 
     it("turns protection on when the server says the link is protected though the list did not", async () => {
+        const user = userEvent.setup();
         const server = deferServer(createProtectedShortLink(PASSWORD, {id: LIST_ITEM.id}));
         renderModal();
 
         server.release();
+        await user.click(await screen.findByRole("button", {name: PROTECTED_CHIP_NAME}));
 
         expect(await screen.findByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).toHaveValue(PASSWORD);
-        expect(screen.getByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL})).toBeChecked();
     });
 
     it("offers a retry when the link cannot be loaded, and shows the form once it loads", async () => {
@@ -167,13 +176,14 @@ describe("EditLinkModal", () => {
         expect(await screen.findByLabelText("Destination URL")).toBeInTheDocument();
     });
 
-    it("prefills the password protection of a protected link", async () => {
+    it("prefills the password of a protected link, hidden", async () => {
+        const user = userEvent.setup();
         mockServer(createProtectedShortLink(PASSWORD));
-
         renderModal();
 
-        expect(await screen.findByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL})).toHaveAttribute("aria-checked", "true");
-        expect(screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).toHaveValue(PASSWORD);
+        await user.click(await screen.findByRole("button", {name: PROTECTED_CHIP_NAME}));
+
+        expect(await screen.findByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).toHaveValue(PASSWORD);
         expect(screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).toHaveAttribute("type", "password");
     });
 
@@ -191,17 +201,33 @@ describe("EditLinkModal", () => {
         expect(onSuccess.mock.calls[0][0]).toMatchObject({isPasswordProtected: true});
     });
 
-    it("removes the protection when the switch is turned off", async () => {
+    it("removes the protection from the password popover", async () => {
         const user = userEvent.setup();
         mockServer(createProtectedShortLink(PASSWORD));
         const {onSuccess} = renderModal();
 
-        await user.click(await screen.findByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL}));
+        await user.click(await screen.findByRole("button", {name: PROTECTED_CHIP_NAME}));
+        await user.click(await screen.findByRole("button", {name: LINK_OPTION_COPY.REMOVE}));
         await user.click(screen.getByRole("button", {name: "Save"}));
 
         await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
         expect(sentUpdate()).toHaveProperty("password", null);
         expect(onSuccess.mock.calls[0][0]).toMatchObject({isPasswordProtected: false});
+    });
+
+    it("keeps the expiration of the link when other fields are edited", async () => {
+        const user = userEvent.setup();
+        const expiration = {expiresTimestamp: "2030-12-31T17:00:00.000Z", expirationUrl: "https://example.com/ended"};
+        mockServer(createShortLink({id: "link-7", ...expiration}));
+        const {onSuccess} = renderModal(createLinkItem({id: "link-7", ...expiration}));
+
+        await user.clear(await screen.findByLabelText("Title"));
+        await user.type(screen.getByLabelText("Title"), "Renamed");
+        await user.click(screen.getByRole("button", {name: "Save"}));
+
+        await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+        expect(sentUpdate()).toMatchObject(expiration);
+        expect(onSuccess.mock.calls[0][0]).toMatchObject(expiration);
     });
 
     it("reports the saved link with its short URL following a changed key", async () => {
@@ -230,11 +256,11 @@ describe("EditLinkModal", () => {
         await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
         expect(onSuccess).toHaveBeenCalledExactlyOnceWith({
             id: "link-42", isActive: false, isPasswordProtected: false, isSuspended: true, title: "New title", description: null, key: stored.key,
-            shortUrl: stored.shortUrl, longUrl: stored.longUrl, tagIds: ["tag-1"],
+            shortUrl: stored.shortUrl, longUrl: stored.longUrl, tagIds: ["tag-1"], expiresTimestamp: null, expirationUrl: null,
         });
         expect(sentUpdate()).toEqual({
             id: "link-42", longUrl: stored.longUrl, title: "New title", description: null, key: stored.key, isActive: false, isSuspended: true, password: null,
-            tagIds: ["tag-1"],
+            expiresTimestamp: null, expirationUrl: null, tagIds: ["tag-1"],
         });
     });
 

@@ -15,12 +15,18 @@ export interface ShortLink {
   isSuspended: boolean;
   /** Plain text in the mock; absent or null means the link is not protected. Never part of a list response. */
   password?: string | null;
+  /** ISO instant from which the link no longer redirects; absent or null when it never expires. */
+  expiresTimestamp?: string | null;
+  /** Where an expired link sends visitors; only set together with `expiresTimestamp`. */
+  expirationUrl?: string | null;
   tagIds?: string[];
 }
 
 /** A link as the API answers it: `password` only from `GET /shortlinks/:id`, and only for a protected link. */
-export interface ShortLinkDto extends Omit<ShortLink, "password" | "description"> {
+export interface ShortLinkDto extends Omit<ShortLink, "password" | "description" | "expiresTimestamp" | "expirationUrl"> {
   description?: string;
+  expiresTimestamp?: string;
+  expirationUrl?: string;
   isPasswordProtected: boolean;
   password?: string;
   tagIds: string[];
@@ -34,6 +40,8 @@ export interface CreateShortLinkDto {
   isActive?: boolean;
   isSuspended?: boolean;
   password?: string | null;
+  expiresTimestamp?: string | null;
+  expirationUrl?: string | null;
   tagIds?: string[];
 }
 
@@ -46,6 +54,9 @@ export interface UpdateShortLinkDto {
   isActive?: boolean;
   isSuspended?: boolean;
   password?: string | null;
+  /** A full update: a missing or null expiration removes it. */
+  expiresTimestamp?: string | null;
+  expirationUrl?: string | null;
   tagIds?: string[];
 }
 
@@ -96,6 +107,8 @@ const PASSWORD_MAX_LENGTH = 50;
 const PASSWORD_LENGTH_MESSAGE = `password must be between ${PASSWORD_MIN_LENGTH} and ${PASSWORD_MAX_LENGTH} characters`;
 /** Like `urlshortener.shortlinks.max-description-length`; checked before trimming, as the backend's `@MaxSize` is. */
 export const DESCRIPTION_MAX_LENGTH = 1000;
+/** Like the backend's `max-long-url-length`, which also bounds `expirationUrl`. */
+const EXPIRATION_URL_MAX_LENGTH = 2000;
 const DESCRIPTION_LENGTH_MESSAGE = `description must be at most ${DESCRIPTION_MAX_LENGTH} characters`;
 
 export class ShortLinksService {
@@ -141,14 +154,17 @@ export class ShortLinksService {
       "api",
       "public",
       "unlock",
+      "link-expired",
     ],
   };
 
   private toDto(uuid: string, link: ShortLink): ShortLinkDto {
-    const { password, description, ...publicFields } = link;
+    const { password, description, expiresTimestamp, expirationUrl, ...publicFields } = link;
     return {
       ...publicFields,
       ...(description ? { description } : {}),
+      ...(expiresTimestamp ? { expiresTimestamp } : {}),
+      ...(expirationUrl ? { expirationUrl } : {}),
       isPasswordProtected: Boolean(password),
       tagIds: tagsService.getTagIdsForLink(uuid, link.id),
     };
@@ -285,6 +301,8 @@ export class ShortLinksService {
     if (!password.ok) return { ok: false, status: 400, error: password.error };
     const description = validateDescription(dto.description);
     if (!description.ok) return { ok: false, status: 400, error: description.error };
+    const expiration = validateExpiration(dto, null);
+    if (!expiration.ok) return { ok: false, status: 400, error: expiration.error };
     if (this.isReservedKey(key)) {
       return { ok: false, status: 409, error: `Key '${key}' is already taken.` };
     }
@@ -302,6 +320,7 @@ export class ShortLinksService {
       isActive: typeof dto.isActive === "boolean" ? dto.isActive : true,
       isSuspended: typeof dto.isSuspended === "boolean" ? dto.isSuspended : false,
       password: password.value,
+      ...expiration.value,
     };
 
     const tagIds = readTagIds(dto.tagIds);
@@ -352,6 +371,8 @@ export class ShortLinksService {
     }
 
     const existingLink = links[index];
+    const expiration = validateExpiration(dto, existingLink);
+    if (!expiration.ok) return { ok: false, status: 400, error: expiration.error };
 
     const isReCasing = this.normalizeKey(key) === this.normalizeKey(existingLink.key);
     if (!isReCasing && this.isKeyTaken(uuid, key, id)) {
@@ -368,6 +389,7 @@ export class ShortLinksService {
       isActive: typeof dto.isActive === "boolean" ? dto.isActive : existingLink.isActive,
       isSuspended: typeof dto.isSuspended === "boolean" ? dto.isSuspended : existingLink.isSuspended,
       password: password.value,
+      ...expiration.value,
     };
 
     const tagIds = readTagIds(dto.tagIds);
@@ -407,14 +429,15 @@ export class ShortLinksService {
   }
 
   /**
-   * Finds a short link that is not suspended by its short key, case-insensitively, across all users.
+   * Finds a short link that is neither suspended nor expired by its short key, case-insensitively, across all users.
    * Archived links are included: archiving only hides a link from its owner's list.
    */
   public findByShortKey(key: string): ShortLink | null {
     const normalized = key.toLowerCase();
+    const now = Date.now();
     for (const state of memoryStore.getAllUserStates()) {
       const link = state.links.find(
-        (l) => !l.isSuspended && l.key.toLowerCase() === normalized,
+        (l) => !l.isSuspended && !isExpiredAt(l, now) && l.key.toLowerCase() === normalized,
       );
       if (link) return link;
     }
@@ -747,6 +770,36 @@ function validateDescription(value: unknown): OptionalStringValidation {
     return { ok: false, error: DESCRIPTION_LENGTH_MESSAGE };
   }
   return { ok: true, value: value.trim() || null };
+}
+
+type ExpirationFields = Pick<ShortLink, "expiresTimestamp" | "expirationUrl">;
+type ExpirationValidation = { ok: true; value: ExpirationFields } | { ok: false; error: string };
+
+/** Like the backend's `isExpiredAt`: the link stops redirecting at its expiry instant. */
+function isExpiredAt(link: ShortLink, now: number): boolean {
+  return Boolean(link.expiresTimestamp) && Date.parse(link.expiresTimestamp as string) <= now;
+}
+
+/**
+ * The backend's expiration rules: an expiration URL needs an expiry, a new or changed expiry must be in the future (an
+ * update may keep a past one unchanged), and the URL is an http(s) URL of at most `URL_MAX_LENGTH` characters.
+ */
+function validateExpiration(dto: Pick<CreateShortLinkDto, "expiresTimestamp" | "expirationUrl">, existing: ShortLink | null): ExpirationValidation {
+  const rawTimestamp = dto.expiresTimestamp;
+  const hasTimestamp = rawTimestamp !== undefined && rawTimestamp !== null;
+  const timestamp = hasTimestamp ? Date.parse(String(rawTimestamp)) : Number.NaN;
+  if (hasTimestamp && Number.isNaN(timestamp)) return { ok: false, error: "expiresTimestamp must be an ISO-8601 instant" };
+  const expirationUrl = readTrimmedString(dto.expirationUrl) || null;
+  if (expirationUrl && (!isSafeHttpUrl(expirationUrl) || expirationUrl.length > EXPIRATION_URL_MAX_LENGTH)) {
+    return { ok: false, error: "expirationUrl must be a valid URL" };
+  }
+  if (!hasTimestamp) {
+    return expirationUrl ? { ok: false, error: "expirationUrl requires expiresTimestamp" } : { ok: true, value: { expiresTimestamp: null, expirationUrl: null } };
+  }
+  const expiresTimestamp = new Date(timestamp).toISOString();
+  const isUnchanged = existing?.expiresTimestamp === expiresTimestamp;
+  if (!isUnchanged && timestamp <= Date.now()) return { ok: false, error: "expiresTimestamp must be in the future" };
+  return { ok: true, value: { expiresTimestamp, expirationUrl } };
 }
 
 /** Request bodies are untyped JSON: a field declared as a string can arrive as a number, an array or null. */

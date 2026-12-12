@@ -165,6 +165,7 @@ describe("saveSuspensionStatus", () => {
 });
 
 const LINK_DESCRIPTION = "Docs for the launch";
+const LINK_EXPIRATION = {expiresTimestamp: "2030-12-31T17:00:00.000Z", expirationUrl: "https://example.com/ended"};
 
 describe("saveArchiveStatus", () => {
     it("loads the stored link and sends it back whole with inverted activity", async () => {
@@ -179,7 +180,7 @@ describe("saveArchiveStatus", () => {
         expect(vi.mocked(fetchWithAuth).mock.calls[1][1]?.method).toBe("PUT");
         expect(sentBody(1)).toEqual({
             id: "a", title: link.title, description: null, longUrl: link.longUrl, key: link.key, isActive: false, isSuspended: false, password: null,
-            tagIds: ["t1"],
+            expiresTimestamp: null, expirationUrl: null, tagIds: ["t1"],
         });
     });
 
@@ -190,6 +191,15 @@ describe("saveArchiveStatus", () => {
         await saveArchiveStatus("link-1", true);
 
         expect(sentBody(1).password).toBe("secret-pass");
+    });
+
+    it("keeps the expiration of the link", async () => {
+        mockStoredLink(createShortLink(LINK_EXPIRATION));
+        vi.mocked(fetchWithAuth).mockResolvedValueOnce(new Response(null));
+
+        await saveArchiveStatus("link-1", true);
+
+        expect(sentBody(1)).toMatchObject(LINK_EXPIRATION);
     });
 
     it("keeps the description of the link", async () => {
@@ -262,7 +272,7 @@ describe("deleteShortLink", () => {
 });
 
 const LINK_PASSWORD = "secret-pass";
-const LINK_FIELDS = {longUrl: "https://example.com", title: "Example", description: null, key: "ex", tagIds: ["tag-1"], password: null};
+const LINK_FIELDS = {longUrl: "https://example.com", title: "Example", description: null, key: "ex", tagIds: ["tag-1"], password: null, expiration: null};
 
 describe("createShortLink", () => {
     it("posts an active link and returns the created one", async () => {
@@ -292,6 +302,17 @@ describe("createShortLink", () => {
 
         expect(sentBody(0).description).toBe(LINK_DESCRIPTION);
         expect(sentBody(1)).not.toHaveProperty("description");
+    });
+
+    it("sends the expiration, and leaves it out when the link never expires", async () => {
+        vi.mocked(fetchWithAuth).mockImplementation(async () => Response.json({}));
+
+        await requestShortLinkCreation({...LINK_FIELDS, expiration: LINK_EXPIRATION});
+        await requestShortLinkCreation(LINK_FIELDS);
+
+        expect(sentBody(0)).toMatchObject(LINK_EXPIRATION);
+        expect(sentBody(1)).not.toHaveProperty("expiresTimestamp");
+        expect(sentBody(1)).not.toHaveProperty("expirationUrl");
     });
 
     it("leaves tag ids out when the link has none", async () => {
@@ -330,7 +351,10 @@ describe("updateShortLink", () => {
         await updateShortLink(link, LINK_FIELDS);
 
         expect(vi.mocked(fetchWithAuth).mock.calls[0][1]?.method).toBe("PUT");
-        expect(sentBody()).toEqual({id: "link-1", ...LINK_FIELDS, isActive: false, isSuspended: true});
+        expect(sentBody()).toEqual({
+            id: "link-1", longUrl: LINK_FIELDS.longUrl, title: "Example", description: null, key: "ex", tagIds: ["tag-1"], password: null,
+            isActive: false, isSuspended: true, expiresTimestamp: null, expirationUrl: null,
+        });
     });
 
     it("always sends the description, since a missing one removes it", async () => {
@@ -351,6 +375,14 @@ describe("updateShortLink", () => {
 
         expect(sentBody(0).password).toBe(LINK_PASSWORD);
         expect(sentBody(1)).toHaveProperty("password", null);
+    });
+
+    it("always sends the expiration, since a missing one removes it", async () => {
+        vi.mocked(fetchWithAuth).mockResolvedValue(Response.json({}));
+
+        await updateShortLink(createLinkItem(), {...LINK_FIELDS, expiration: LINK_EXPIRATION});
+
+        expect(sentBody()).toMatchObject(LINK_EXPIRATION);
     });
 
     it("rejects with a key conflict when the new key is taken", async () => {

@@ -16,3 +16,10 @@ export const LazyCalendar = dynamic(loadCalendar, {
     // The two-month range calendar's measured size, so the popover does not resize when the chunk arrives.
     loading: () => <div className="h-73.25 w-122.5" aria-hidden="true"/>,
 });
+
+/** The same calendar, with a placeholder the size of a single month for one-month pickers. */
+export const LazyMonthCalendar = dynamic(loadCalendar, {
+    ssr: false,
+    // A six-week month, so the popover does not resize when the chunk arrives.
+    loading: () => <div className="h-83 w-62" aria-hidden="true"/>,
+});

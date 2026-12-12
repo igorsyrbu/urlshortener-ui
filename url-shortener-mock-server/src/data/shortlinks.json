@@ -30,6 +30,25 @@
       "tagIds": []
     },
     {
+      "id": "e8a12ed0-0000-4000-8000-000000000001",
+      "title": "Spring sale (expired)",
+      "shortUrl": "https://sho.rt/Expired1",
+      "longUrl": "https://example.com/spring-sale",
+      "isActive": true,
+      "expiresTimestamp": "2026-03-01T00:00:00.000Z",
+      "tagIds": []
+    },
+    {
+      "id": "e8a12ed0-0000-4000-8000-000000000002",
+      "title": "Holiday campaign (expires, with fallback)",
+      "shortUrl": "https://sho.rt/Expiring1",
+      "longUrl": "https://example.com/holiday",
+      "isActive": true,
+      "expiresTimestamp": "2030-12-31T17:00:00.000Z",
+      "expirationUrl": "https://example.com/campaign-ended",
+      "tagIds": []
+    },
+    {
       "id": "d4e5f6a7-b8c9-4d0e-1f2a-3b4c5d6e7f80",
       "title": "Claude by Anthropic",
       "shortUrl": "https://sho.rt/claude",

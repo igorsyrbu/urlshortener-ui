@@ -4,7 +4,7 @@ import type {BulkActionResultDTO, LongUrlTitleResponse, PageDTO, RandomKeyRespon
 import {API_ENDPOINTS, DEFAULT_LINK_TITLE, DEFAULT_PAGE_SIZE, SHORT_KEY_TAKEN_MESSAGE, type BulkLinkAction} from "@/lib/constants";
 import {HTTP_CONFLICT, HTTP_NOT_FOUND, HTTP_OK} from "@/lib/http-status";
 import {logger} from "@/lib/logger";
-import type {EditableLink, LinkItem} from "@/lib/types";
+import type {EditableLink, LinkExpiration, LinkItem} from "@/lib/types";
 
 export interface LinksPageParams {
     page: number;
@@ -31,6 +31,8 @@ export function mapResponseToLinkItem(item: ShortLinkDTO): LinkItem {
         isActive: item.isActive,
         isPasswordProtected: item.isPasswordProtected,
         isSuspended: item.isSuspended,
+        expiresTimestamp: item.expiresTimestamp ?? null,
+        expirationUrl: item.expirationUrl ?? null,
         tagIds: item.tagIds,
     };
 }
@@ -79,6 +81,8 @@ async function saveStoredLinkWith(linkId: string, change: Pick<Partial<LinkItem>
             isActive: link.isActive,
             isSuspended: link.isSuspended,
             password: link.password,
+            expiresTimestamp: link.expiresTimestamp ?? null,
+            expirationUrl: link.expirationUrl ?? null,
             tagIds: [...(link.tagIds ?? [])],
             ...change,
         }),
@@ -150,6 +154,8 @@ export interface ShortLinkFields {
     tagIds: string[];
     /** `null` saves the link without protection (on an update it removes an existing password). */
     password: string | null;
+    /** `null` saves a link that never expires (on an update it removes an existing expiration). */
+    expiration: LinkExpiration | null;
 }
 
 /** The key is taken (409); the link form shows the message next to the key field. */
@@ -166,18 +172,29 @@ function throwKeyConflictOrRethrow(error: unknown): never {
 }
 
 /** Rejects with `ShortKeyConflictError` for a taken key, otherwise with an `ApiError` or a network error. */
-export function createShortLink({longUrl, title, description, key, tagIds, password}: ShortLinkFields): Promise<ShortLinkData> {
+export function createShortLink({longUrl, title, description, key, tagIds, password, expiration}: ShortLinkFields): Promise<ShortLinkData> {
     return requestJson<ShortLinkData>(API_ENDPOINTS.SHORTLINKS, {
         method: "POST",
-        body: JSON.stringify({longUrl, title, description: description ?? undefined, key, isActive: true, password: password ?? undefined, tagIds: tagIds.length > 0 ? [...tagIds] : undefined}),
+        body: JSON.stringify({
+            longUrl, title, description: description ?? undefined, key, isActive: true, password: password ?? undefined,
+            expiresTimestamp: expiration?.expiresTimestamp, expirationUrl: expiration?.expirationUrl ?? undefined,
+            tagIds: tagIds.length > 0 ? [...tagIds] : undefined,
+        }),
     }).catch(throwKeyConflictOrRethrow);
 }
 
-/** Saves an edited link; rejects like `createShortLink`. `password` is always sent: the update replaces the whole link. */
-export function updateShortLink(link: LinkItem, {longUrl, title, description, key, tagIds, password}: ShortLinkFields): Promise<void> {
+/**
+ * Saves an edited link; rejects like `createShortLink`. `password` and the expiration are always sent: the update
+ * replaces the whole link.
+ */
+export function updateShortLink(link: LinkItem, {longUrl, title, description, key, tagIds, password, expiration}: ShortLinkFields): Promise<void> {
     return requestNoContent(API_ENDPOINTS.SHORTLINKS, {
         method: "PUT",
-        body: JSON.stringify({id: link.id, longUrl, title, description, key, isActive: link.isActive, isSuspended: link.isSuspended, password, tagIds: [...tagIds]}),
+        body: JSON.stringify({
+            id: link.id, longUrl, title, description, key, isActive: link.isActive, isSuspended: link.isSuspended, password,
+            expiresTimestamp: expiration?.expiresTimestamp ?? null, expirationUrl: expiration?.expirationUrl ?? null,
+            tagIds: [...tagIds],
+        }),
     }).catch(throwKeyConflictOrRethrow);
 }
 

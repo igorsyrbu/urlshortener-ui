@@ -22,6 +22,9 @@ const LONG_URL = "https://example.com/page";
 const UNKNOWN_ID = "00000000-0000-4000-8000-000000000000";
 const DEFAULT_PAGE_SIZE = 20;
 const HTML_CONTENT_TYPE = "text/html";
+const FUTURE_INSTANT = "2099-01-01T17:00:00.000Z";
+const PAST_INSTANT = "2020-01-01T17:00:00.000Z";
+const EXPIRATION_URL = "https://example.com/ended";
 let server: TestServer;
 let user: TestUser;
 
@@ -83,6 +86,29 @@ describe("POST /shortlinks", () => {
     const blank = await createLink("blank", { description: "   " });
     assert.equal(described.description, "Launch docs");
     assert.equal("description" in blank, false);
+  });
+
+  it("saves an expiration and its URL and leaves them out of a link that never expires", async () => {
+    const expiring = await createLink("expiring", { expiresTimestamp: FUTURE_INSTANT, expirationUrl: EXPIRATION_URL });
+    const lasting = await createLink("lasting");
+    assert.equal(expiring.expiresTimestamp, FUTURE_INSTANT);
+    assert.equal(expiring.expirationUrl, EXPIRATION_URL);
+    assert.equal("expiresTimestamp" in lasting, false);
+    assert.equal("expirationUrl" in lasting, false);
+  });
+
+  it("answers 400 for a past expiry, an expiration URL without one and an invalid expiration URL", async () => {
+    const past = await request("POST", "/shortlinks", { key: "past", longUrl: LONG_URL, expiresTimestamp: PAST_INSTANT });
+    const urlOnly = await request("POST", "/shortlinks", { key: "url-only", longUrl: LONG_URL, expirationUrl: EXPIRATION_URL });
+    const invalidUrl = await request("POST", "/shortlinks", { key: "bad-url", longUrl: LONG_URL, expiresTimestamp: FUTURE_INSTANT, expirationUrl: "ftp://x" });
+    assert.equal(past.status, HTTP_BAD_REQUEST);
+    assert.equal(urlOnly.status, HTTP_BAD_REQUEST);
+    assert.equal(invalidUrl.status, HTTP_BAD_REQUEST);
+  });
+
+  it("reserves the link-expired key", async () => {
+    const response = await request("POST", "/shortlinks", { key: "Link-Expired", longUrl: LONG_URL });
+    assert.equal(response.status, HTTP_CONFLICT);
   });
 
   it("accepts a description of 1000 characters and answers 400 for a longer one", async () => {
@@ -160,6 +186,18 @@ describe("PUT /shortlinks", () => {
     const response = await request("PUT", "/shortlinks", { id: link.id, key: "described-update", longUrl: LONG_URL });
     assert.equal(response.status, HTTP_OK);
     assert.equal("description" in (response.body as ShortLink), false);
+  });
+
+  it("keeps an unchanged past expiry, refuses a changed one and removes a missing one", async () => {
+    const link = await createLink("expiry-update", { expiresTimestamp: FUTURE_INSTANT });
+    const later = Date.parse(FUTURE_INSTANT) + 1000;
+    mock.method(Date, "now", () => later);
+    const unchanged = await request("PUT", "/shortlinks", { id: link.id, key: "expiry-update", longUrl: LONG_URL, expiresTimestamp: FUTURE_INSTANT });
+    const changed = await request("PUT", "/shortlinks", { id: link.id, key: "expiry-update", longUrl: LONG_URL, expiresTimestamp: PAST_INSTANT });
+    const removed = await request("PUT", "/shortlinks", { id: link.id, key: "expiry-update", longUrl: LONG_URL });
+    assert.equal(unchanged.status, HTTP_OK);
+    assert.equal(changed.status, HTTP_BAD_REQUEST);
+    assert.equal("expiresTimestamp" in (removed.body as ShortLink), false);
   });
 
   it("answers 400 without an id", async () => {
@@ -411,6 +449,14 @@ describe("GET /public/preview/:key", () => {
     const response = await requestJson(server, "GET", "/public/preview/archivedkey");
     assert.equal(response.status, HTTP_OK);
     assert.equal((response.body as { longUrl: string }).longUrl, LONG_URL);
+  });
+
+  it("answers 404 for an expired key", async () => {
+    await createLink("expiredkey", { expiresTimestamp: FUTURE_INSTANT });
+    const later = Date.parse(FUTURE_INSTANT) + 1000;
+    mock.method(Date, "now", () => later);
+    const response = await requestJson(server, "GET", "/public/preview/expiredkey");
+    assert.equal(response.status, HTTP_NOT_FOUND);
   });
 
   it("answers a problem-detail 404 for an unknown or suspended key", async () => {

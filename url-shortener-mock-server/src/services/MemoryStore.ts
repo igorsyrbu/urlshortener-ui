@@ -73,6 +73,8 @@ export class MemoryStore {
         isActive: link.isActive ?? true,
         isSuspended: "isSuspended" in link && link.isSuspended === true,
         password: "password" in link && typeof link.password === "string" ? link.password : null,
+        expiresTimestamp: "expiresTimestamp" in link && typeof link.expiresTimestamp === "string" ? link.expiresTimestamp : null,
+        expirationUrl: "expirationUrl" in link && typeof link.expirationUrl === "string" ? link.expirationUrl : null,
       };
     });
 

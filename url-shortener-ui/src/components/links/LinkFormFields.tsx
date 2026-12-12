@@ -22,11 +22,14 @@ import {useAllTags} from "@/lib/hooks/useAllTags";
 import {usePreferencesStore} from "@/lib/store/preferences";
 import {useCreateTagFromSearch} from "@/lib/hooks/useCreateTagFromSearch";
 import type {GlowState, LinkFormSubmit} from "@/components/links/create-link-types";
-import {getLinkPasswordError} from "@/lib/link-password";
 import {fetchLongUrlSuggestion, isShortKeyTaken, ShortKeyConflictError, type LongUrlSuggestion} from "@/lib/links-api";
 import {FormScreenContent} from "@/components/links/LinkFormMainScreen";
 import {TagsScreenContent} from "@/components/links/LinkFormTagsScreen";
 import {TrackerReviewScreen} from "@/components/links/TrackerReviewScreen";
+import {LinkPasswordOptionForm} from "@/components/links/LinkPasswordOptionForm";
+import {LinkExpirationOptionForm} from "@/components/links/LinkExpirationOptionForm";
+import type {LinkOption} from "@/components/links/LinkOptionsRow";
+import type {LinkExpiration} from "@/lib/types";
 import {searchTags} from "@/lib/tag-search";
 import {logger} from "@/lib/logger";
 import {withPending} from "@/lib/async-utils";
@@ -44,6 +47,8 @@ interface LinkFormFieldsProps {
     initialPassword?: string | null;
     /** The password has not arrived yet: the switch starts on with a placeholder box when the link is protected. */
     isPasswordLoading?: boolean;
+    /** The link's current expiration; `null` or absent when it never expires. */
+    initialExpiration?: LinkExpiration | null;
     /** Saving waits (the rest of the link is still loading). */
     isSubmitBlocked?: boolean;
     autoGenerateKey?: boolean;
@@ -107,6 +112,7 @@ export function LinkFormFields({
                                    initialKey = "",
                                    initialPassword = null,
                                    isPasswordLoading = false,
+                                   initialExpiration = null,
                                    isSubmitBlocked = false,
                                    autoGenerateKey = false,
                                    onSubmit,
@@ -117,7 +123,7 @@ export function LinkFormFields({
                                    enableUrlCleaner = false,
                                }: LinkFormFieldsProps) {
     const isDesktop = useIsDesktop();
-    const [activeScreen, setActiveScreen] = useState<"form" | "tags" | "review">("form");
+    const [activeScreen, setActiveScreen] = useState<"form" | "tags" | "review" | LinkOption>("form");
     const [slideDirection, setSlideDirection] = useState<1 | -1>(-1);
 
     const [longUrl, setLongUrl] = useState(initialLongUrl);
@@ -129,9 +135,8 @@ export function LinkFormFields({
     const [keyError, setKeyError] = useState<string | null>(null);
     const [isKeyLoading, setIsKeyLoading] = useState(false);
     const [selectedTagIds, setSelectedTagIds] = useState<string[]>(initialTagIds);
-    const [isPasswordEnabled, setIsPasswordEnabled] = useState(initialPassword !== null || isPasswordLoading);
-    const [password, setPassword] = useState(initialPassword ?? "");
-    const [passwordError, setPasswordError] = useState<string | null>(null);
+    const [password, setPassword] = useState<string | null>(initialPassword);
+    const [expiration, setExpiration] = useState<LinkExpiration | null>(initialExpiration);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isLoadingTitle, setIsLoadingTitle] = useState(false);
     const [glowState, setGlowState] = useState<GlowState>("idle");
@@ -451,22 +456,11 @@ export function LinkFormFields({
             return;
         }
 
-        const passwordValidationError = isPasswordEnabled ? getLinkPasswordError(password) : null;
-        if (passwordValidationError) {
-            setPasswordError(passwordValidationError);
-            setIsSubmitting(false);
-            setSlideDirection(-1);
-            setActiveScreen("form");
-            focusElementById(LINK_FORM_FIELD_IDS.PASSWORD);
-            return;
-        }
-
-        const submittedPassword = isPasswordEnabled ? password : null;
         const submittedDescription = descriptionText.trim() || null;
         setIsSubmitting(true);
         try {
             const resolvedTitle = resolveLinkTitle(titleText);
-            await onSubmit(normalized, resolvedTitle, resolvedKey, selectedTagIds, submittedPassword, submittedDescription);
+            await onSubmit(normalized, resolvedTitle, resolvedKey, selectedTagIds, password, submittedDescription, expiration);
         } catch (err) {
             if (err instanceof ShortKeyConflictError) {
                 setKeyError(err.message);
@@ -478,26 +472,27 @@ export function LinkFormFields({
         }
     };
 
-    const takeInitialPassword = () => {
-        setIsPasswordEnabled(initialPassword !== null);
-        setPassword(initialPassword ?? "");
-        setPasswordError(null);
-    };
+    const takeInitialPassword = () => setPassword(initialPassword);
     // The password arrives after the form is up: take it in place, so nothing else the user typed is reset.
     useOnValueChange(initialPassword, takeInitialPassword);
     useOnValueChange(isPasswordLoading, (isStillLoading) => {
         if (!isStillLoading) takeInitialPassword();
     });
 
-    const handlePasswordEnabledChange = (isEnabled: boolean) => {
-        setIsPasswordEnabled(isEnabled);
-        setPasswordError(null);
-        if (isEnabled) focusElementById(LINK_FORM_FIELD_IDS.PASSWORD);
+    const showScreen = (screen: typeof activeScreen, direction: 1 | -1) => {
+        setSlideDirection(direction);
+        setActiveScreen(screen);
+    };
+    const backToForm = () => showScreen("form", -1);
+
+    const handleOptionScreenPassword = (value: string | null) => {
+        setPassword(value);
+        backToForm();
     };
 
-    const handlePasswordChange = (value: string) => {
-        setPassword(value);
-        if (passwordError) setPasswordError(null);
+    const handleOptionScreenExpiration = (value: LinkExpiration | null) => {
+        setExpiration(value);
+        backToForm();
     };
 
     const handleCreateTag = async () => {
@@ -548,13 +543,13 @@ export function LinkFormFields({
                             isKeyUnavailable={keyError === SHORT_KEY_TAKEN_MESSAGE}
                             selectedTagIds={selectedTagIds}
                             tags={tags}
-                            isPasswordEnabled={isPasswordEnabled}
-                            isPasswordLoading={isPasswordLoading}
-                            isSubmitBlocked={isSubmitBlocked}
                             password={password}
-                            passwordError={passwordError}
-                            onPasswordEnabledChange={handlePasswordEnabledChange}
-                            onPasswordChange={handlePasswordChange}
+                            isPasswordLoading={isPasswordLoading}
+                            expiration={expiration}
+                            isSubmitBlocked={isSubmitBlocked}
+                            onPasswordChange={setPassword}
+                            onExpirationChange={setExpiration}
+                            onOpenOptionScreen={(option) => showScreen(option, 1)}
                             isSubmitting={isSubmitting}
                             submitLabel={submitLabel}
                             submittingLabel={submittingLabel}
@@ -612,6 +607,47 @@ export function LinkFormFields({
                             }}
                             onSubmit={handleSubmit}
                             onCancel={onCancel}
+                        />
+                    </motion.div>
+                ) : activeScreen === "password" ? (
+                    <motion.div
+                        key="password"
+                        custom={slideDirection}
+                        variants={slideVariants}
+                        initial="enter"
+                        animate="center"
+                        exit="exit"
+                        transition={{duration: 0.2, ease: "easeInOut"}}
+                        className="w-full"
+                    >
+                        <LinkPasswordOptionForm
+                            variant="screen"
+                            inputId={LINK_FORM_FIELD_IDS.PASSWORD}
+                            savedPassword={password}
+                            onSave={handleOptionScreenPassword}
+                            onRemove={() => handleOptionScreenPassword(null)}
+                            onCancel={backToForm}
+                        />
+                    </motion.div>
+                ) : activeScreen === "expiration" ? (
+                    <motion.div
+                        key="expiration"
+                        custom={slideDirection}
+                        variants={slideVariants}
+                        initial="enter"
+                        animate="center"
+                        exit="exit"
+                        transition={{duration: 0.2, ease: "easeInOut"}}
+                        className="w-full"
+                    >
+                        <LinkExpirationOptionForm
+                            variant="screen"
+                            dateInputId={LINK_FORM_FIELD_IDS.EXPIRATION_DATE}
+                            urlInputId={LINK_FORM_FIELD_IDS.EXPIRATION_URL}
+                            savedExpiration={expiration}
+                            onSave={handleOptionScreenExpiration}
+                            onRemove={() => handleOptionScreenExpiration(null)}
+                            onCancel={backToForm}
                         />
                     </motion.div>
                 ) : (

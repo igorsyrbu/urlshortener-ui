@@ -2,8 +2,12 @@
 
 import * as React from "react"
 import {Popover as PopoverPrimitive} from "radix-ui"
+import {useComposedRefs} from "radix-ui/internal"
 
+import {shouldIgnoreOutsideInteraction} from "@/lib/layers"
 import {cn} from "@/lib/utils"
+
+type InteractOutsideEvent = Parameters<NonNullable<React.ComponentProps<typeof PopoverPrimitive.Content>["onInteractOutside"]>>[0]
 
 function Popover({
                      ...props
@@ -22,12 +26,25 @@ function PopoverContent({
                             align = "center",
                             sideOffset = 4,
                             portalled = true,
+                            container,
+                            ref,
+                            onInteractOutside,
                             ...props
                         }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
     portalled?: boolean;
+    /** Where the portal mounts (default `document.body`); inside a modal dialog, its content keeps scrolling. */
+    container?: HTMLElement | null;
 }) {
+    const contentRef = React.useRef<HTMLDivElement>(null);
+    const composedRef = useComposedRefs(ref, contentRef);
+    const handleInteractOutside = (event: InteractOutsideEvent) => {
+        if (shouldIgnoreOutsideInteraction(contentRef.current, event.detail.originalEvent)) event.preventDefault();
+        onInteractOutside?.(event);
+    };
     const content = (
         <PopoverPrimitive.Content
+            ref={composedRef}
+            onInteractOutside={handleInteractOutside}
             data-slot="popover-content"
             align={align}
             sideOffset={sideOffset}
@@ -39,7 +56,7 @@ function PopoverContent({
         />
     );
     return portalled ? (
-        <PopoverPrimitive.Portal>{content}</PopoverPrimitive.Portal>
+        <PopoverPrimitive.Portal container={container}>{content}</PopoverPrimitive.Portal>
     ) : content;
 }
 
@@ -49,4 +66,22 @@ function PopoverAnchor({
     return <PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} />
 }
 
-export {Popover, PopoverTrigger, PopoverContent, PopoverAnchor}
+const ARROW_WIDTH = 16;
+const ARROW_HEIGHT = 8;
+
+/**
+ * The popover's pointer to its trigger: a square turned on its corner, half under the popover's edge, so its two outer
+ * sides carry the border on (a fill-only arrow vanishes against a blurred backdrop). Radix turns it to face the trigger.
+ * Give the popover a `sideOffset` of at least 10 to leave it room.
+ */
+function PopoverArrow() {
+    return (
+        <PopoverPrimitive.Arrow asChild width={ARROW_WIDTH} height={ARROW_HEIGHT}>
+            <span data-slot="popover-arrow" className="relative block h-2 w-4">
+                <span className="absolute top-0 left-1/2 block size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border-r border-b border-border bg-popover"/>
+            </span>
+        </PopoverPrimitive.Arrow>
+    )
+}
+
+export {Popover, PopoverTrigger, PopoverContent, PopoverAnchor, PopoverArrow}

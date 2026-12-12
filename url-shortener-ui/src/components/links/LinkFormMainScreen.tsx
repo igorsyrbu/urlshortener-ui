@@ -11,10 +11,10 @@ import {CreateLinkUrlField} from "@/components/links/CreateLinkUrlField";
 import {CreateLinkTitleField} from "@/components/links/CreateLinkTitleField";
 import {LinkDescriptionField} from "@/components/links/LinkDescriptionField";
 import {ShortLinkKeyField} from "@/components/links/ShortLinkKeyField";
-import {LinkPasswordField} from "@/components/links/LinkPasswordField";
+import {LinkOptionsRow, type LinkOption} from "@/components/links/LinkOptionsRow";
 import {TagSelect} from "@/components/links/TagSelect";
 import {TagBadge} from "@/components/tags/TagBadge";
-import {TagItem} from "@/lib/types";
+import type {LinkExpiration, TagItem} from "@/lib/types";
 import type {UrlCleanerResponse} from "@/lib/api-types";
 import type {GlowState} from "@/components/links/create-link-types";
 import {cn} from "@/lib/utils";
@@ -25,7 +25,6 @@ const {
     TITLE: TITLE_FIELD_ID,
     DESCRIPTION: DESCRIPTION_FIELD_ID,
     SHORT_LINK_KEY: SHORT_LINK_KEY_FIELD_ID,
-    PASSWORD: PASSWORD_FIELD_ID,
 } = LINK_FORM_FIELD_IDS;
 
 interface FormScreenContentProps {
@@ -47,13 +46,14 @@ interface FormScreenContentProps {
     isKeyUnavailable: boolean;
     selectedTagIds: string[];
     tags: TagItem[];
-    isPasswordEnabled: boolean;
+    /** `null` while the link is not protected. */
+    password: string | null;
     isPasswordLoading: boolean;
+    expiration: LinkExpiration | null;
     isSubmitBlocked: boolean;
-    password: string;
-    passwordError: string | null;
-    onPasswordEnabledChange: (isEnabled: boolean) => void;
-    onPasswordChange: (password: string) => void;
+    onPasswordChange: (password: string | null) => void;
+    onExpirationChange: (expiration: LinkExpiration | null) => void;
+    onOpenOptionScreen: (option: LinkOption) => void;
     isSubmitting: boolean;
     submitLabel: string;
     submittingLabel: string;
@@ -92,13 +92,13 @@ export function FormScreenContent({
                                       isKeyUnavailable,
                                       selectedTagIds,
                                       tags,
-                                      isPasswordEnabled,
-                                      isPasswordLoading,
-                                      isSubmitBlocked,
                                       password,
-                                      passwordError,
-                                      onPasswordEnabledChange,
+                                      isPasswordLoading,
+                                      expiration,
+                                      isSubmitBlocked,
                                       onPasswordChange,
+                                      onExpirationChange,
+                                      onOpenOptionScreen,
                                       isSubmitting,
                                       submitLabel,
                                       submittingLabel,
@@ -209,15 +209,14 @@ export function FormScreenContent({
                         </button>
                     )}
                 </div>
-                <LinkPasswordField
-                    inputId={PASSWORD_FIELD_ID}
-                    isEnabled={isPasswordEnabled}
+                <LinkOptionsRow
+                    isDesktop={isDesktop}
                     password={password}
-                    error={passwordError}
-                    onEnabledChange={onPasswordEnabledChange}
+                    isPasswordLoading={isPasswordLoading}
+                    expiration={expiration}
                     onPasswordChange={onPasswordChange}
-                    isCompact={isDesktop}
-                    isLoading={isPasswordLoading}
+                    onExpirationChange={onExpirationChange}
+                    onOpenScreen={onOpenOptionScreen}
                 />
                 <DialogFooter className="pt-2 gap-2 sm:gap-2">
                     <Button

@@ -117,6 +117,47 @@ export const LINK_PASSWORD_COPY = {
     PROTECTED_BADGE: "Password protected",
     LOADING: "Loading password…",
     LOAD_FAILED: "Couldn't load this link.",
+    /** The password chip of the link form while protection is on. */
+    CHIP_ON: "Protected",
+    REMOVE: "Remove password",
+} as const;
+
+/** Like the backend's `max-long-url-length`, which also bounds the expiration URL. */
+export const LINK_EXPIRATION_URL_MAX_LENGTH = 2000;
+/** How many years past this one the mobile expiration picker's year wheel reaches. */
+export const LINK_EXPIRATION_PICKER_YEARS = 10;
+
+export const LINK_EXPIRATION_COPY = {
+    TITLE: "Link expiration",
+    CHIP_OFF: "Expiration",
+    CHIP_ON_PREFIX: "Expires",
+    CHIP_PAST_PREFIX: "Expired",
+    DATE_LABEL: "Date and time",
+    DATE_PLACEHOLDER: 'e.g. "in 1 hour" or "next friday at noon"',
+    PICK_DATE: "Pick a date and time",
+    TIME_LABEL: "Time",
+    HOUR_LABEL: "Hour",
+    MINUTE_LABEL: "Minute",
+    PERIOD_LABEL: "AM or PM",
+    CONFIRM_PICK: "OK",
+    DATE_UNREADABLE: 'Couldn\'t read that date. Try "next friday at noon".',
+    DATE_IN_PAST: "Pick a time in the future.",
+    URL_LABEL: "Expiration URL",
+    URL_PLACEHOLDER: "https://example.com",
+    URL_HELP_BUTTON: "About the expiration URL",
+    URL_HELP: "Once the link has expired, visitors are sent to this URL instead of its destination.",
+    URL_HINT: "Optional. Without it, visitors see the expired page.",
+    URL_INVALID: "Please enter a valid URL (e.g. https://example.com)",
+    REMOVE: "Remove expiration",
+} as const;
+
+/** The buttons shared by the link form's option editors (password, expiration). */
+export const LINK_OPTION_COPY = {
+    SAVE: "Save",
+    DONE: "Done",
+    CANCEL: "Cancel",
+    REMOVE: "Remove",
+    BACK: "Back to the link",
 } as const;
 
 /** Actions of `POST /shortlinks/bulk/{action}`; one request holds at most one page (`DEFAULT_PAGE_SIZE`) of links. */

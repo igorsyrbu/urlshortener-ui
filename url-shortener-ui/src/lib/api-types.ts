@@ -23,6 +23,8 @@ export interface ShortLinkDTO {
   isActive: boolean;
   isPasswordProtected: boolean;
   isSuspended: boolean;
+  expiresTimestamp?: string | null;
+  expirationUrl?: string | null;
   /** Only in the answer of `GET /shortlinks/{id}`, and only for a protected link. */
   password?: string | null;
   tagIds?: string[];

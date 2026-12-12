@@ -63,8 +63,8 @@ function CreateLinkModalBody({onOpenChange}: CreateLinkModalBodyProps) {
     const [shortLink, setShortLink] = useState<ShortLinkData | null>(null);
     const queryClient = useQueryClient();
 
-    const handleFormSubmit: LinkFormSubmit = async (longUrl, title, key, tagIds, password, description) => {
-        const createdLink = await submitNewLink({longUrl, title, description, key, tagIds, password});
+    const handleFormSubmit: LinkFormSubmit = async (longUrl, title, key, tagIds, password, description, expiration) => {
+        const createdLink = await submitNewLink({longUrl, title, description, key, tagIds, password, expiration});
         setShortLink(createdLink);
         setViewState("success");
         // The confetti chunk downloads on the first link; the list refresh must not wait for it.

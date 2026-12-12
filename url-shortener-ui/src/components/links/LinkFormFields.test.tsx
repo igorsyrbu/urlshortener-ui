@@ -1,4 +1,4 @@
-import {screen, waitFor} from "@testing-library/react";
+import {screen, waitFor, within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {LinkFormFields} from "@/components/links/LinkFormFields";
@@ -9,6 +9,8 @@ import {
     API_ENDPOINTS,
     DEFAULT_LINK_TITLE,
     KEY_AVAILABILITY_CHECK_DEBOUNCE_MS,
+    LINK_EXPIRATION_COPY,
+    LINK_OPTION_COPY,
     LINK_PASSWORD_COPY,
     LINK_DESCRIPTION_COPY,
     LINK_DESCRIPTION_MAX_LENGTH,
@@ -21,7 +23,9 @@ import {
 } from "@/lib/constants";
 import {usePreferencesStore} from "@/lib/store/preferences";
 import {allTagsQueryOptions} from "@/lib/query/tag-queries";
-import type {TagItem} from "@/lib/types";
+import type {LinkExpiration, TagItem} from "@/lib/types";
+import {formatExpirationInput} from "@/lib/link-expiration";
+import {formatFullDateTime, formatShortDateTime} from "@/lib/format";
 import {createTestQueryClient, renderWithQuery} from "@/test/query-utils";
 import {getRequestsTo, routeFetchWithAuth} from "@/test/link-form-utils";
 import {peekPrefetchedRandomKey, prefetchRandomKey, resetRandomKeyPrefetchForTests} from "@/lib/random-key";
@@ -35,6 +39,16 @@ vi.mock("@/lib/hooks/useMediaQuery", () => ({
     useIsMobile: () => !media.isDesktop,
 }));
 vi.mock("@/lib/api", () => ({fetchWithAuth: vi.fn()}));
+// Render the real calendar synchronously: waiting for the lazy chunk races findBy timeouts under load.
+vi.mock("@/components/analytics/LazyCalendar", async () => ({
+    LazyCalendar: (await import("@/components/ui/calendar")).Calendar,
+    LazyMonthCalendar: (await import("@/components/ui/calendar")).Calendar,
+    preloadCalendar: () => undefined,
+}));
+vi.mock("@/components/links/LazyExpirationMobilePicker", async () => ({
+    LazyExpirationMobilePicker: (await import("@/components/links/ExpirationMobilePicker")).ExpirationMobilePicker,
+    preloadExpirationMobilePicker: () => undefined,
+}));
 
 type SubmitHandler = LinkFormSubmit;
 
@@ -58,6 +72,7 @@ interface RenderOptions {
     initialKey?: string;
     initialTagIds?: string[];
     initialPassword?: string | null;
+    initialExpiration?: LinkExpiration | null;
     tags?: TagItem[];
 }
 
@@ -82,6 +97,7 @@ function renderForm(options: RenderOptions = {}): {onSubmit: ReturnType<typeof v
             initialKey={options.initialKey}
             initialTagIds={options.initialTagIds}
             initialPassword={options.initialPassword}
+            initialExpiration={options.initialExpiration}
         />,
         queryClient,
     );
@@ -288,7 +304,7 @@ describe("LinkFormFields", () => {
             await fillUrlAndKey(user, "example.com", "my-key");
             await user.click(getSubmitButton());
 
-            expect(onSubmit).toHaveBeenCalledExactlyOnceWith("https://example.com", DEFAULT_LINK_TITLE, "my-key", ["tag-1"], null, null);
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith("https://example.com", DEFAULT_LINK_TITLE, "my-key", ["tag-1"], null, null, null);
         });
 
         it("submits a trimmed custom title", async () => {
@@ -298,7 +314,7 @@ describe("LinkFormFields", () => {
             await user.type(screen.getByLabelText("Title"), "  My title  ");
             await user.click(getSubmitButton());
 
-            expect(onSubmit).toHaveBeenCalledWith("https://example.com", "My title", "k", [], null, null);
+            expect(onSubmit).toHaveBeenCalledWith("https://example.com", "My title", "k", [], null, null, null);
         });
 
         it("submits a trimmed description", async () => {
@@ -308,7 +324,7 @@ describe("LinkFormFields", () => {
             await user.type(screen.getByLabelText(LINK_DESCRIPTION_COPY.LABEL), "  Launch docs  ");
             await user.click(getSubmitButton());
 
-            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [], null, "Launch docs");
+            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [], null, "Launch docs", null);
         });
 
         it("caps the description and mentions the limit only once it is reached", async () => {
@@ -316,6 +332,7 @@ describe("LinkFormFields", () => {
             renderForm({initialDescription: "d".repeat(LINK_DESCRIPTION_MAX_LENGTH - 1)});
             const description = screen.getByLabelText(LINK_DESCRIPTION_COPY.LABEL);
             const hadLimitNoteBelowLimit = screen.queryByText(LINK_DESCRIPTION_COPY.LIMIT_REACHED) !== null;
+            await waitForUrlAutofocus();
 
             await user.type(description, "dd");
 
@@ -380,7 +397,7 @@ describe("LinkFormFields", () => {
             await user.click(getSubmitButton());
             resolveKey(Response.json({key: GENERATED_KEY}));
 
-            await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, GENERATED_KEY, [], null, null));
+            await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, GENERATED_KEY, [], null, null, null));
         });
 
         it("shows the submitting label and disables both buttons while the request is pending", async () => {
@@ -499,26 +516,58 @@ describe("LinkFormFields", () => {
 
     describe("password protection", () => {
         const PASSWORD = "secret-pass";
+        const PROTECTED_CHIP_NAME = `${LINK_PASSWORD_COPY.FIELD_LABEL} ${LINK_PASSWORD_COPY.CHIP_ON}`;
 
-        function getPasswordSwitch(): HTMLElement {
-            return screen.getByRole("switch", {name: LINK_PASSWORD_COPY.TOGGLE_LABEL});
+        function getPasswordInput(): HTMLElement {
+            return screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL);
+        }
+
+        async function openPasswordEditor(user: ReturnType<typeof userEvent.setup>, chipName: string = LINK_PASSWORD_COPY.FIELD_LABEL): Promise<void> {
+            await user.click(screen.getByRole("button", {name: chipName}));
+            await screen.findByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL);
         }
 
         it("starts without protection for a new link", () => {
             renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
 
-            expect(getPasswordSwitch()).toHaveAttribute("aria-checked", "false");
+            expect(screen.getByRole("button", {name: LINK_PASSWORD_COPY.FIELD_LABEL})).toBeInTheDocument();
+            expect(screen.queryByRole("button", {name: PROTECTED_CHIP_NAME})).not.toBeInTheDocument();
         });
 
-        it("submits the typed password when protection is on", async () => {
+        it("sets a password in the popover, marks the chip Protected and submits it", async () => {
             const user = userEvent.setup();
             const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
 
-            await user.click(getPasswordSwitch());
-            await user.type(screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL), PASSWORD);
+            await openPasswordEditor(user);
+            await user.type(getPasswordInput(), PASSWORD);
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE}));
             await user.click(getSubmitButton());
 
-            expect(onSubmit).toHaveBeenCalledExactlyOnceWith("https://example.com", DEFAULT_LINK_TITLE, "k", [], PASSWORD, null);
+            expect(screen.getByRole("button", {name: PROTECTED_CHIP_NAME})).toBeInTheDocument();
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith("https://example.com", DEFAULT_LINK_TITLE, "k", [], PASSWORD, null, null);
+        });
+
+        it("saves the password, not the link, when Enter is pressed in the popover", async () => {
+            const user = userEvent.setup();
+            const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openPasswordEditor(user);
+            await user.type(getPasswordInput(), `${PASSWORD}{Enter}`);
+
+            expect(await screen.findByRole("button", {name: PROTECTED_CHIP_NAME})).toBeInTheDocument();
+            expect(onSubmit).not.toHaveBeenCalled();
+        });
+
+        it("drops a typed password on Cancel", async () => {
+            const user = userEvent.setup();
+            const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openPasswordEditor(user);
+            await user.type(getPasswordInput(), PASSWORD);
+            await user.click(within(screen.getByRole("dialog")).getByRole("button", {name: LINK_OPTION_COPY.CANCEL}));
+            await user.click(getSubmitButton());
+
+            expect(onSubmit.mock.calls[0][4]).toBeNull();
         });
 
         it("keeps surrounding spaces, as the password is not trimmed", async () => {
@@ -530,13 +579,15 @@ describe("LinkFormFields", () => {
             expect(onSubmit.mock.calls[0][4]).toBe(" abcde ");
         });
 
-        it("submits no password once protection is turned off", async () => {
+        it("removes the protection from the popover", async () => {
             const user = userEvent.setup();
             const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k", initialPassword: PASSWORD});
 
-            await user.click(getPasswordSwitch());
+            await openPasswordEditor(user, PROTECTED_CHIP_NAME);
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.REMOVE}));
             await user.click(getSubmitButton());
 
+            expect(screen.getByRole("button", {name: LINK_PASSWORD_COPY.FIELD_LABEL})).toBeInTheDocument();
             expect(onSubmit.mock.calls[0][4]).toBeNull();
         });
 
@@ -545,23 +596,24 @@ describe("LinkFormFields", () => {
             ["empty", ""],
         ])("refuses a password that is %s and focuses the field", async (_case, password) => {
             const user = userEvent.setup();
-            const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+            renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
 
-            await user.click(getPasswordSwitch());
-            if (password) await user.type(screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL), password);
-            await user.click(getSubmitButton());
+            await openPasswordEditor(user);
+            if (password) await user.type(getPasswordInput(), password);
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE}));
 
             expect(await screen.findByText(LINK_PASSWORD_COPY.LENGTH_ERROR)).toBeInTheDocument();
-            await waitFor(() => expect(screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL)).toHaveFocus());
-            expect(onSubmit).not.toHaveBeenCalled();
+            await waitFor(() => expect(getPasswordInput()).toHaveFocus());
+            expect(screen.queryByRole("button", {name: PROTECTED_CHIP_NAME})).not.toBeInTheDocument();
         });
 
         it("accepts a password of the maximum length and stops typing beyond it", async () => {
             const user = userEvent.setup();
             const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
 
-            await user.click(getPasswordSwitch());
-            await user.type(screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL), "x".repeat(LINK_PASSWORD_MAX_LENGTH + 1));
+            await openPasswordEditor(user);
+            await user.type(getPasswordInput(), "x".repeat(LINK_PASSWORD_MAX_LENGTH + 1));
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE}));
             await user.click(getSubmitButton());
 
             expect(onSubmit.mock.calls[0][4]).toBe("x".repeat(LINK_PASSWORD_MAX_LENGTH));
@@ -570,13 +622,228 @@ describe("LinkFormFields", () => {
         it("hides the password until the eye button reveals it", async () => {
             const user = userEvent.setup();
             renderForm({initialLongUrl: "https://example.com", initialKey: "k", initialPassword: PASSWORD});
-            const input = screen.getByLabelText(LINK_PASSWORD_COPY.INPUT_LABEL);
 
-            expect(input).toHaveAttribute("type", "password");
+            await openPasswordEditor(user, PROTECTED_CHIP_NAME);
+            expect(getPasswordInput()).toHaveAttribute("type", "password");
             await user.click(screen.getByRole("button", {name: LINK_PASSWORD_COPY.SHOW}));
 
-            expect(input).toHaveAttribute("type", "text");
+            expect(getPasswordInput()).toHaveAttribute("type", "text");
             expect(screen.getByRole("button", {name: LINK_PASSWORD_COPY.HIDE})).toBeInTheDocument();
+        });
+
+        it("sets the password on its own screen of the drawer on mobile", async () => {
+            media.isDesktop = false;
+            const user = userEvent.setup();
+            const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openPasswordEditor(user);
+            await user.type(getPasswordInput(), PASSWORD);
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.DONE}));
+            await user.click(await screen.findByRole("button", {name: SUBMIT_LABEL}));
+
+            expect(onSubmit.mock.calls[0][4]).toBe(PASSWORD);
+        });
+    });
+
+    describe("expiration", () => {
+        const FUTURE_DATE = new Date(2099, 11, 31, 17, 0);
+        const EXPIRATION_URL = "https://example.com/ended";
+
+        function getDateInput(): HTMLElement {
+            return screen.getByLabelText(LINK_EXPIRATION_COPY.DATE_LABEL);
+        }
+
+        async function openExpirationEditor(user: ReturnType<typeof userEvent.setup>, chipName: string | RegExp = LINK_EXPIRATION_COPY.CHIP_OFF): Promise<void> {
+            await user.click(screen.getByRole("button", {name: chipName}));
+            await screen.findByLabelText(LINK_EXPIRATION_COPY.DATE_LABEL);
+        }
+
+        it("reads a typed date, shows it, and submits it with the expiration URL", async () => {
+            const user = userEvent.setup();
+            const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openExpirationEditor(user);
+            await user.type(getDateInput(), formatExpirationInput(FUTURE_DATE));
+            expect(await screen.findByText(formatFullDateTime(FUTURE_DATE))).toBeInTheDocument();
+            await user.type(screen.getByLabelText(LINK_EXPIRATION_COPY.URL_LABEL), "example.com/ended");
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE}));
+            await user.click(getSubmitButton());
+
+            const chipLabel = `${LINK_EXPIRATION_COPY.CHIP_ON_PREFIX} ${formatShortDateTime(FUTURE_DATE, new Date())}`;
+            expect(screen.getByRole("button", {name: chipLabel})).toBeInTheDocument();
+            expect(onSubmit.mock.calls[0][6]).toEqual({expiresTimestamp: FUTURE_DATE.toISOString(), expirationUrl: EXPIRATION_URL});
+        });
+
+        it("reads plain words like \"in 1 hour\"", async () => {
+            const user = userEvent.setup();
+            renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openExpirationEditor(user);
+            await user.type(getDateInput(), "in 1 hour");
+
+            await waitFor(() => expect(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE})).toBeEnabled());
+        });
+
+        it.each([
+            ["a date in the past", "Jan 1, 2020, 5:00 PM", LINK_EXPIRATION_COPY.DATE_IN_PAST],
+            ["text that names no date", "whenever works", LINK_EXPIRATION_COPY.DATE_UNREADABLE],
+        ])("refuses %s", async (_case, text, message) => {
+            const user = userEvent.setup();
+            renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openExpirationEditor(user);
+            await user.type(getDateInput(), text);
+
+            expect(await screen.findByText(message)).toBeInTheDocument();
+            expect(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE})).toBeDisabled();
+        });
+
+        it("refuses an expiration URL that is not a URL and focuses it", async () => {
+            const user = userEvent.setup();
+            renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openExpirationEditor(user);
+            await user.type(getDateInput(), formatExpirationInput(FUTURE_DATE));
+            await waitFor(() => expect(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE})).toBeEnabled());
+            await user.type(screen.getByLabelText(LINK_EXPIRATION_COPY.URL_LABEL), "not a url");
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE}));
+
+            expect(await screen.findByText(LINK_EXPIRATION_COPY.URL_INVALID)).toBeInTheDocument();
+            await waitFor(() => expect(screen.getByLabelText(LINK_EXPIRATION_COPY.URL_LABEL)).toHaveFocus());
+        });
+
+        it("fills the box with the day and the 12-hour time picked in the calendar on desktop", async () => {
+            const user = userEvent.setup();
+            renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+            const today = new Date();
+
+            await openExpirationEditor(user);
+            await user.click(screen.getByRole("button", {name: LINK_EXPIRATION_COPY.PICK_DATE}));
+            const todayButton = document.querySelector<HTMLButtonElement>("[data-today] button");
+            if (todayButton === null) throw new Error("The calendar shows no today");
+            await user.click(todayButton);
+
+            const atNoon = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12, 0);
+            expect(getDateInput()).toHaveValue(formatExpirationInput(atNoon));
+            await user.click(screen.getByRole("button", {name: LINK_EXPIRATION_COPY.TIME_LABEL}));
+            await user.click(within(await screen.findByRole("listbox", {name: "Hour"})).getByRole("option", {name: "11"}));
+            await user.click(within(screen.getByRole("listbox", {name: "Minute"})).getByRole("option", {name: "59"}));
+            await user.click(within(screen.getByRole("listbox", {name: "AM/PM"})).getByRole("option", {name: "PM"}));
+            const lateEvening = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59);
+            await waitFor(() => expect(getDateInput()).toHaveValue(formatExpirationInput(lateEvening)));
+            await user.keyboard("{Escape}");
+            await user.click(screen.getByRole("button", {name: LINK_EXPIRATION_COPY.CONFIRM_PICK}));
+
+            await waitFor(() => expect(screen.queryByRole("grid")).not.toBeInTheDocument());
+        });
+
+        it("fills the box with the day and the time picked on the wheels on mobile, after Done", async () => {
+            media.isDesktop = false;
+            const user = userEvent.setup();
+            renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+            const today = new Date();
+
+            await openExpirationEditor(user);
+            await user.click(screen.getByRole("button", {name: LINK_EXPIRATION_COPY.PICK_DATE}));
+            await user.click(screen.getByRole("button", {name: ICON_BUTTON_LABELS.NEXT_MONTH}));
+            await user.click(screen.getByRole("button", {name: /\s1st,/}));
+            await user.click(screen.getByRole("button", {name: new RegExp(`^${LINK_EXPIRATION_COPY.TIME_LABEL} `)}));
+            screen.getByRole("listbox", {name: LINK_EXPIRATION_COPY.HOUR_LABEL}).focus();
+            await user.keyboard("{ArrowUp}");
+            screen.getByRole("listbox", {name: LINK_EXPIRATION_COPY.MINUTE_LABEL}).focus();
+            await user.keyboard("{ArrowUp}");
+            screen.getByRole("listbox", {name: LINK_EXPIRATION_COPY.PERIOD_LABEL}).focus();
+            await user.keyboard("{ArrowDown}");
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.DONE}));
+
+            const lateEvening = new Date(today.getFullYear(), today.getMonth() + 1, 1, 23, 59);
+            expect(getDateInput()).toHaveValue(formatExpirationInput(lateEvening));
+        });
+
+        describe("on today, at 3:00 PM", () => {
+            beforeEach(() => {
+                vi.useFakeTimers({toFake: ["Date"]});
+                vi.setSystemTime(new Date(2026, 10, 21, 15, 0));
+            });
+
+            afterEach(() => {
+                vi.useRealTimers();
+            });
+
+            it("moves the time to the next minute and springs a past time on the wheels back to it", async () => {
+                media.isDesktop = false;
+                const user = userEvent.setup();
+                renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+                await openExpirationEditor(user);
+                await user.click(screen.getByRole("button", {name: LINK_EXPIRATION_COPY.PICK_DATE}));
+                await user.click(screen.getByRole("button", {name: /November 21st, 2026/}));
+                const timeButton = screen.getByRole("button", {name: new RegExp(`^${LINK_EXPIRATION_COPY.TIME_LABEL} `)});
+                expect(timeButton).toHaveTextContent("3:01 PM");
+                await user.click(timeButton);
+                screen.getByRole("listbox", {name: LINK_EXPIRATION_COPY.HOUR_LABEL}).focus();
+                await user.keyboard("{ArrowUp}");
+
+                expect(timeButton).toHaveTextContent("2:01 PM");
+                await waitFor(() => expect(timeButton).toHaveTextContent("3:01 PM"));
+            });
+        });
+
+        it("drops the mobile pick on the back arrow", async () => {
+            media.isDesktop = false;
+            const user = userEvent.setup();
+            renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openExpirationEditor(user);
+            await user.click(screen.getByRole("button", {name: LINK_EXPIRATION_COPY.PICK_DATE}));
+            const todayButton = document.querySelector<HTMLButtonElement>("[data-today] button");
+            if (todayButton === null) throw new Error("The calendar shows no today");
+            await user.click(todayButton);
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.BACK}));
+
+            expect(getDateInput()).toHaveValue("");
+        });
+
+        it("keeps an expiry the link already has, even once it has passed", async () => {
+            const user = userEvent.setup();
+            const pastExpiration = {expiresTimestamp: "2020-01-01T17:00:30.123Z", expirationUrl: null};
+            const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k", initialExpiration: pastExpiration});
+
+            await openExpirationEditor(user, new RegExp(`^${LINK_EXPIRATION_COPY.CHIP_PAST_PREFIX}`));
+            await waitFor(() => expect(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE})).toBeEnabled());
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.SAVE}));
+            await user.click(getSubmitButton());
+
+            expect(onSubmit.mock.calls[0][6]).toEqual(pastExpiration);
+        });
+
+        it("removes the expiration from the popover", async () => {
+            const user = userEvent.setup();
+            const {onSubmit} = renderForm({
+                initialLongUrl: "https://example.com", initialKey: "k",
+                initialExpiration: {expiresTimestamp: FUTURE_DATE.toISOString(), expirationUrl: EXPIRATION_URL},
+            });
+
+            await openExpirationEditor(user, new RegExp(`^${LINK_EXPIRATION_COPY.CHIP_ON_PREFIX}`));
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.REMOVE}));
+            await user.click(getSubmitButton());
+
+            expect(screen.getByRole("button", {name: LINK_EXPIRATION_COPY.CHIP_OFF})).toBeInTheDocument();
+            expect(onSubmit.mock.calls[0][6]).toBeNull();
+        });
+
+        it("sets the expiration on its own screen of the drawer on mobile", async () => {
+            media.isDesktop = false;
+            const user = userEvent.setup();
+            const {onSubmit} = renderForm({initialLongUrl: "https://example.com", initialKey: "k"});
+
+            await openExpirationEditor(user);
+            await user.type(getDateInput(), formatExpirationInput(FUTURE_DATE));
+            await waitFor(() => expect(screen.getByRole("button", {name: LINK_OPTION_COPY.DONE})).toBeEnabled());
+            await user.click(screen.getByRole("button", {name: LINK_OPTION_COPY.DONE}));
+            await user.click(await screen.findByRole("button", {name: SUBMIT_LABEL}));
+
+            expect(onSubmit.mock.calls[0][6]).toEqual({expiresTimestamp: FUTURE_DATE.toISOString(), expirationUrl: null});
         });
     });
 
@@ -589,7 +856,7 @@ describe("LinkFormFields", () => {
             expect(screen.getByText(tag.name)).toBeInTheDocument();
             await user.click(getSubmitButton());
 
-            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [tag.id], null, null);
+            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [tag.id], null, null, null);
         });
 
         it("selects tags on a dedicated screen and returns to the form on mobile", async () => {
@@ -603,7 +870,7 @@ describe("LinkFormFields", () => {
             await user.click(screen.getByRole("button", {name: "Back to form"}));
             await user.click(await screen.findByRole("button", {name: SUBMIT_LABEL}));
 
-            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [tag.id], null, null);
+            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [tag.id], null, null, null);
         });
 
         it("creates a tag from the search text and selects it on mobile", async () => {
@@ -618,7 +885,7 @@ describe("LinkFormFields", () => {
             await user.click(screen.getByRole("button", {name: /Create tag/}));
             await user.click(await screen.findByRole("button", {name: "Create"}));
 
-            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [createdTag.id], null, null);
+            expect(onSubmit).toHaveBeenCalledWith("https://example.com", DEFAULT_LINK_TITLE, "k", [createdTag.id], null, null, null);
         });
 
         it("reports a failed tag creation on mobile", async () => {

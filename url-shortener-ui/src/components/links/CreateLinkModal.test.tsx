@@ -1,9 +1,9 @@
-import {screen, waitFor} from "@testing-library/react";
+import {fireEvent, screen, waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {beforeEach, describe, expect, it, vi} from "vitest";
 import {CreateLinkModal} from "@/components/links/CreateLinkModal";
 import {fetchWithAuth} from "@/lib/api";
-import {API_ENDPOINTS, DEFAULT_LINK_TITLE, ROUTES, SHORT_KEY_TAKEN_MESSAGE} from "@/lib/constants";
+import {API_ENDPOINTS, DEFAULT_LINK_TITLE, LINK_EXPIRATION_COPY, ROUTES, SHORT_KEY_TAKEN_MESSAGE} from "@/lib/constants";
 import {STALE_AFTER} from "@/lib/query/invalidation";
 import {allTagsQueryOptions} from "@/lib/query/tag-queries";
 import {getRequestsTo, parseRequestBody, routeFetchWithAuth} from "@/test/link-form-utils";
@@ -210,6 +210,24 @@ describe("CreateLinkModal", () => {
         const {onOpenChange} = renderModal();
 
         await user.click(await screen.findByRole("button", {name: "Cancel"}));
+
+        expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    it("closes only the open option editor on a click outside the dialog, and the dialog on the next one", async () => {
+        const user = userEvent.setup();
+        mockCreateEndpoint(() => Response.json(createShortLink()));
+        const {onOpenChange} = renderModal();
+        await user.click(await screen.findByRole("button", {name: LINK_EXPIRATION_COPY.CHIP_OFF}));
+        await screen.findByLabelText(LINK_EXPIRATION_COPY.DATE_LABEL);
+        const overlay = document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement;
+
+        fireEvent.pointerDown(overlay);
+
+        await waitFor(() => expect(screen.queryByLabelText(LINK_EXPIRATION_COPY.DATE_LABEL)).not.toBeInTheDocument());
+        expect(onOpenChange).not.toHaveBeenCalled();
+
+        fireEvent.pointerDown(overlay);
 
         expect(onOpenChange).toHaveBeenCalledWith(false);
     });
