@@ -10,11 +10,11 @@
     "/login": 192,
     "/report-abuse": 224,
     "/unlock/[key]": 192,
-    "/dashboard": 236,
-    "/settings": 236,
-    "/settings/billing": 249,
-    "/settings/general": 251,
-    "/analytics": 259,
+    "/dashboard": 239,
+    "/settings": 239,
+    "/settings/billing": 252,
+    "/settings/general": 254,
+    "/analytics": 262,
     "/tags": 272,
     "/links": 293
   }
